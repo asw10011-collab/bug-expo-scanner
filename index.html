@@ -19,7 +19,11 @@
       max-width: 420px;
       margin: 20px auto;
     }
-    #status { font-size: 18px; margin: 20px; }
+    #status {
+      font-size: 18px;
+      margin: 20px;
+      line-height: 1.6;
+    }
     button {
       padding: 14px 24px;
       font-size: 18px;
@@ -33,51 +37,110 @@
 <body>
   <h2>🐛 蟲展商品掃描器</h2>
   <p>將商品 QR Code 放入掃描框內</p>
+
   <div id="reader"></div>
   <div id="status">正在準備相機……</div>
+
   <button onclick="startScanner()">重新掃描</button>
 
   <script>
-    let scanner;
+    let scanner = null;
+    let isStarting = false;
+
+    // 記錄目前持續被鏡頭辨識的 QR Code
+    const activeCodes = new Map();
+
+    // QR Code 離開鏡頭一段時間後，才允許再次傳送
+    const CLEAR_TIME = 1500;
+
+    function cleanOldCodes() {
+      const now = Date.now();
+
+      for (const [code, lastSeen] of activeCodes) {
+        if (now - lastSeen > CLEAR_TIME) {
+          activeCodes.delete(code);
+        }
+      }
+    }
 
     async function startScanner() {
       const status = document.getElementById("status");
+
+      if (isStarting) return;
+      isStarting = true;
+
       status.textContent = "正在開啟相機……";
 
       try {
         if (scanner) {
-          try { await scanner.stop(); } catch(e) {}
+          try {
+            await scanner.stop();
+          } catch (e) {}
+
+          try {
+            scanner.clear();
+          } catch (e) {}
         }
 
+        activeCodes.clear();
+
         scanner = new Html5Qrcode("reader");
+
         await scanner.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 250, height: 250 } },
-          async (decodedText) => {
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 }
+          },
+
+          (decodedText) => {
+            cleanOldCodes();
+
             if (!/^BUG[A-Z0-9]+$/.test(decodedText)) {
               status.textContent = "這不是有效的商品 QR Code";
               return;
             }
 
-            status.textContent = "掃描成功：" + decodedText;
+            const now = Date.now();
 
-            try { await scanner.stop(); } catch(e) {}
+            // 同一個 QR Code 還在鏡頭前，不重複傳送
+            if (activeCodes.has(decodedText)) {
+              activeCodes.set(decodedText, now);
+              return;
+            }
 
+            // 記錄這次掃描
+            activeCodes.set(decodedText, now);
+
+            status.textContent =
+              "✅ 掃描成功：" + decodedText +
+              "\n請繼續掃描下一件商品";
+
+            // 傳送商品編號給原本的收銀頁面
             if (window.opener && !window.opener.closed) {
               window.opener.postMessage({
                 type: "BUG_SCAN",
                 code: decodedText
               }, "*");
-              status.textContent = "已傳送商品編號，請回到收銀頁面";
-              setTimeout(() => window.close(), 1000);
             } else {
-              status.textContent = "找不到收銀頁面，請從收銀系統重新開啟掃描器";
+              status.textContent =
+                "找不到收銀頁面，請從收銀系統重新開啟掃描器";
             }
+          },
+
+          (errorMessage) => {
+            // 掃描不到 QR Code 時不顯示錯誤，
+            // 讓相機持續等待下一件商品
           }
         );
-        status.textContent = "相機已開啟，請開始掃描";
+
+        status.textContent =
+          "📷 相機已開啟，請開始掃描商品";
+
       } catch (error) {
         status.textContent = "無法開啟相機：" + error;
+      } finally {
+        isStarting = false;
       }
     }
 
