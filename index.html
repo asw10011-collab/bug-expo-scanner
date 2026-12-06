@@ -46,28 +46,14 @@
   <script>
     let scanner = null;
     let isStarting = false;
-
-    // 記錄目前持續被鏡頭辨識的 QR Code
-    const activeCodes = new Map();
-
-    // QR Code 離開鏡頭一段時間後，才允許再次傳送
-    const CLEAR_TIME = 1500;
-
-    function cleanOldCodes() {
-      const now = Date.now();
-
-      for (const [code, lastSeen] of activeCodes) {
-        if (now - lastSeen > CLEAR_TIME) {
-          activeCodes.delete(code);
-        }
-      }
-    }
+    let hasScanned = false;
 
     async function startScanner() {
       const status = document.getElementById("status");
 
       if (isStarting) return;
       isStarting = true;
+      hasScanned = false;
 
       status.textContent = "正在開啟相機……";
 
@@ -82,8 +68,6 @@
           } catch (e) {}
         }
 
-        activeCodes.clear();
-
         scanner = new Html5Qrcode("reader");
 
         await scanner.start(
@@ -93,44 +77,55 @@
             qrbox: { width: 250, height: 250 }
           },
 
-          (decodedText) => {
-            cleanOldCodes();
+          async (decodedText) => {
+            if (hasScanned) return;
 
             if (!/^BUG[A-Z0-9]+$/.test(decodedText)) {
               status.textContent = "這不是有效的商品 QR Code";
               return;
             }
 
-            const now = Date.now();
-
-            // 同一個 QR Code 還在鏡頭前，不重複傳送
-            if (activeCodes.has(decodedText)) {
-              activeCodes.set(decodedText, now);
+            if (!window.opener || window.opener.closed) {
+              status.textContent =
+                "找不到收銀頁面，請從收銀系統重新開啟掃描器";
               return;
             }
 
-            // 記錄這次掃描
-            activeCodes.set(decodedText, now);
+            // 防止同一個 QR Code 被連續辨識多次
+            hasScanned = true;
 
             status.textContent =
-              "✅ 掃描成功：" + decodedText +
-              "\n請繼續掃描下一件商品";
+              "✅ 掃描成功！正在返回收銀區……";
 
-            // 傳送商品編號給原本的收銀頁面
-            if (window.opener && !window.opener.closed) {
-              window.opener.postMessage({
-                type: "BUG_SCAN",
-                code: decodedText
-              }, "*");
-            } else {
-              status.textContent =
-                "找不到收銀頁面，請從收銀系統重新開啟掃描器";
+            // 將商品編號傳回收銀系統
+            window.opener.postMessage({
+              type: "BUG_SCAN",
+              code: decodedText
+            }, "*");
+
+            // 停止相機
+            try {
+              await scanner.stop();
+            } catch (e) {}
+
+            try {
+              scanner.clear();
+            } catch (e) {}
+
+            // 自動關閉掃描器，返回收銀頁
+            window.close();
+
+            // 如果瀏覽器不允許自動關閉，顯示提醒
+            setTimeout(() => {
+              if (!window.closed) {
+                status.textContent =
+                  "商品已送出，請返回收銀區查看結果";
             }
+            }, 500);
           },
 
           (errorMessage) => {
-            // 掃描不到 QR Code 時不顯示錯誤，
-            // 讓相機持續等待下一件商品
+            // 未掃描到 QR Code 時，持續等待
           }
         );
 
