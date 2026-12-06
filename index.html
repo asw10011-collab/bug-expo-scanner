@@ -1,0 +1,87 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>蟲展商品掃描器</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body {
+      font-family: sans-serif;
+      text-align: center;
+      padding: 20px;
+      background: #f7f7f7;
+    }
+    h2 { margin-top: 25px; }
+    #reader {
+      width: 100%;
+      max-width: 420px;
+      margin: 20px auto;
+    }
+    #status { font-size: 18px; margin: 20px; }
+    button {
+      padding: 14px 24px;
+      font-size: 18px;
+      border: 0;
+      border-radius: 8px;
+      background: #333;
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <h2>🐛 蟲展商品掃描器</h2>
+  <p>將商品 QR Code 放入掃描框內</p>
+  <div id="reader"></div>
+  <div id="status">正在準備相機……</div>
+  <button onclick="startScanner()">重新掃描</button>
+
+  <script>
+    let scanner;
+
+    async function startScanner() {
+      const status = document.getElementById("status");
+      status.textContent = "正在開啟相機……";
+
+      try {
+        if (scanner) {
+          try { await scanner.stop(); } catch(e) {}
+        }
+
+        scanner = new Html5Qrcode("reader");
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          async (decodedText) => {
+            if (!/^BUG[A-Z0-9]+$/.test(decodedText)) {
+              status.textContent = "這不是有效的商品 QR Code";
+              return;
+            }
+
+            status.textContent = "掃描成功：" + decodedText;
+
+            try { await scanner.stop(); } catch(e) {}
+
+            if (window.opener && !window.opener.closed) {
+              window.opener.postMessage({
+                type: "BUG_SCAN",
+                code: decodedText
+              }, "*");
+              status.textContent = "已傳送商品編號，請回到收銀頁面";
+              setTimeout(() => window.close(), 1000);
+            } else {
+              status.textContent = "找不到收銀頁面，請從收銀系統重新開啟掃描器";
+            }
+          }
+        );
+        status.textContent = "相機已開啟，請開始掃描";
+      } catch (error) {
+        status.textContent = "無法開啟相機：" + error;
+      }
+    }
+
+    startScanner();
+  </script>
+</body>
+</html>
